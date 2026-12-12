@@ -71,15 +71,20 @@ func TestHTTPOIDC(t *testing.T) {
 		want     int
 		wantHits int
 		wantChal bool
+		// wantErrCode is the RFC 6750 error= code the challenge must carry. A
+		// request without a bearer token gets no error code (RFC 6750 §3.1);
+		// a rejected bearer token gets invalid_token (go-sdk v1.9.0), a token
+		// without the scope gets insufficient_scope.
+		wantErrCode string
 	}{
-		{"no header", "", "", http.StatusUnauthorized, 0, true},
-		{"valid token", "Bearer " + validToken, "", http.StatusOK, 1, false},
-		{"wrong scope", "Bearer " + lowScope, "", http.StatusForbidden, 0, true},
-		{"access_token query only", "", "?access_token=" + validToken, http.StatusUnauthorized, 0, true},
-		{"lowercase bearer", "bearer " + validToken, "", http.StatusOK, 1, false},
-		{"configured secret as bearer", "Bearer " + secretVal, "", http.StatusUnauthorized, 0, true},
-		{"unknown token", "Bearer nope", "", http.StatusUnauthorized, 0, true},
-		{"basic scheme", "Basic " + validToken, "", http.StatusUnauthorized, 0, true},
+		{"no header", "", "", http.StatusUnauthorized, 0, true, ""},
+		{"valid token", "Bearer " + validToken, "", http.StatusOK, 1, false, ""},
+		{"wrong scope", "Bearer " + lowScope, "", http.StatusForbidden, 0, true, `error="insufficient_scope"`},
+		{"access_token query only", "", "?access_token=" + validToken, http.StatusUnauthorized, 0, true, ""},
+		{"lowercase bearer", "bearer " + validToken, "", http.StatusOK, 1, false, ""},
+		{"configured secret as bearer", "Bearer " + secretVal, "", http.StatusUnauthorized, 0, true, `error="invalid_token"`},
+		{"unknown token", "Bearer nope", "", http.StatusUnauthorized, 0, true, `error="invalid_token"`},
+		{"basic scheme", "Basic " + validToken, "", http.StatusUnauthorized, 0, true, ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -104,6 +109,15 @@ func TestHTTPOIDC(t *testing.T) {
 					if !strings.Contains(chal, part) {
 						t.Errorf("WWW-Authenticate = %q, want to contain %q", chal, part)
 					}
+				}
+				// go-sdk v1.9.0 adds the RFC 6750 error code when a bearer token
+				// was present but rejected, or the scope is missing.
+				if tt.wantErrCode == "" {
+					if strings.Contains(chal, "error=") {
+						t.Errorf("WWW-Authenticate = %q, want no error= code", chal)
+					}
+				} else if !strings.Contains(chal, tt.wantErrCode) {
+					t.Errorf("WWW-Authenticate = %q, want to contain %q", chal, tt.wantErrCode)
 				}
 			} else if chal != "" {
 				t.Errorf("unexpected WWW-Authenticate %q", chal)
@@ -250,6 +264,39 @@ func TestProtectedResourceMetadata(t *testing.T) {
 	_, hdr, _ := rawPost(t, base+"/mcp", nil, callBody)
 	if !strings.Contains(hdr.Get("WWW-Authenticate"), `resource_metadata="`+base+metadataPath+`"`) {
 		t.Errorf("challenge %q does not point at the served metadata URL", hdr.Get("WWW-Authenticate"))
+	}
+
+	// A CORS preflight must reach the SDK handler (204), not the mux's 405 for
+	// a method-prefixed pattern, so browser clients can fetch the metadata.
+	pre, err := http.NewRequest(http.MethodOptions, base+metadataPath, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pre.Header.Set("Origin", "https://client.example.com")
+	pre.Header.Set("Access-Control-Request-Method", "GET")
+	presp, err := httpClient.Do(pre)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = presp.Body.Close()
+	if presp.StatusCode != http.StatusNoContent {
+		t.Errorf("OPTIONS preflight status = %d, want 204", presp.StatusCode)
+	}
+	if presp.Header.Get("Access-Control-Allow-Origin") != "*" {
+		t.Errorf("preflight Access-Control-Allow-Origin = %q, want *", presp.Header.Get("Access-Control-Allow-Origin"))
+	}
+	// The handler still restricts metadata reads to GET.
+	post, err := http.NewRequest(http.MethodPost, base+metadataPath, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	presp2, err := httpClient.Do(post)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = presp2.Body.Close()
+	if presp2.StatusCode != http.StatusMethodNotAllowed {
+		t.Errorf("POST metadata status = %d, want 405", presp2.StatusCode)
 	}
 }
 

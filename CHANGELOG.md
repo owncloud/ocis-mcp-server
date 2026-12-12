@@ -40,15 +40,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
-- Every authenticated caller still acts as the one outbound oCIS identity. Inbound auth does not
-  map callers to oCIS users.
-- The SDK's 401 and 403 challenges carry no `error=` parameter.
+- **Warning:** every token with the `ocis:mcp` scope acts as the single configured outbound oCIS
+  account. Every authenticated caller still acts as that one identity; inbound auth does not map
+  callers to oCIS users.
+- The SDK's 401 challenges carry `error="invalid_token"` and 403 challenges carry
+  `error="insufficient_scope"` (go-sdk v1.9.0).
 
 ### Compatibility
 
 - Go 1.26+
 - oCIS 8.x
-- MCP via `github.com/modelcontextprotocol/go-sdk` v1.8.0
+- MCP via `github.com/modelcontextprotocol/go-sdk` v1.9.0
 - New direct dependencies: `github.com/golang-jwt/jwt/v5` v5.3.1, `golang.org/x/sync` v0.20.0
 
 ## [1.1.0] - 2026-07-14

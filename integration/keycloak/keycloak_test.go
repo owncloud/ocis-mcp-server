@@ -5,17 +5,21 @@
 // The test starts and removes its own container, so Docker must be running. It is
 // equivalent to:
 //
-//	docker run --rm -p 127.0.0.1:18080:8080 \
-//	  -e KC_HOSTNAME=http://localhost:18080 -e KC_HTTP_ENABLED=true \
+//	docker run --rm -p 127.0.0.1::8080 \
+//	  -e KC_HTTP_ENABLED=true -e KC_HOSTNAME_BACKCHANNEL_DYNAMIC=true \
 //	  -v ./integration/keycloak/realm.json:/opt/keycloak/data/import/realm.json:ro \
 //	  quay.io/keycloak/keycloak:26.2.5 start-dev --import-realm
 //
+// followed by `docker port <name> 8080/tcp` to learn the ephemeral host port.
+//
 // Run it with `make test-integration`.
 //
-// Ports are fixed because realm.json bakes the audience in:
-//   - keycloakPort 18080: Keycloak, issuer http://localhost:18080/realms/mcp-test
-//   - publicPort 18090: the public URL the MCP server claims, so the canonical resource
-//     is http://localhost:18090/mcp (the audience mapper in realm.json).
+// Ports: Keycloak publishes on an ephemeral host port (-p 127.0.0.1::8080), read back
+// with `docker port`, so parallel runs cannot collide. With no KC_HOSTNAME set, dev mode
+// derives the issuer from the request Host, so the issuer is http://127.0.0.1:<port>/realms/mcp-test.
+// The publicPort 18090 is fixed because realm.json bakes the audience in: the public URL
+// the MCP server claims is http://localhost:18090, so the canonical resource is
+// http://localhost:18090/mcp (the audience mapper in realm.json).
 //
 // The test server itself listens on a random port. Only the configured public URL
 // matters for token validation, not where httptest binds.
@@ -45,11 +49,9 @@ import (
 
 const (
 	keycloakImage = "quay.io/keycloak/keycloak:26.2.5"
-	keycloakPort  = "18080"
 	publicPort    = "18090"
 	realm         = "mcp-test"
 
-	issuer    = "http://localhost:" + keycloakPort + "/realms/" + realm
 	publicURL = "http://localhost:" + publicPort
 
 	// Dummy value that only exists in realm.json and here.
@@ -58,6 +60,9 @@ const (
 	audienceClient   = "mcp-audience-client"
 	noAudienceClient = "mcp-no-audience-client"
 )
+
+// issuer is learned from `docker port` when the Keycloak container starts.
+var issuer string
 
 var testHTTP = &http.Client{Timeout: 15 * time.Second}
 
@@ -74,9 +79,9 @@ func startKeycloak(t *testing.T) {
 	name := "ocis-mcp-it-keycloak-" + hex.EncodeToString(suffix)
 
 	out, err := exec.Command("docker", "run", "-d", "--rm", "--name", name,
-		"-p", "127.0.0.1:"+keycloakPort+":8080",
-		"-e", "KC_HOSTNAME=http://localhost:"+keycloakPort,
+		"-p", "127.0.0.1::8080",
 		"-e", "KC_HTTP_ENABLED=true",
+		"-e", "KC_HOSTNAME_BACKCHANNEL_DYNAMIC=true",
 		"-e", "KC_BOOTSTRAP_ADMIN_USERNAME=admin",
 		"-e", "KC_BOOTSTRAP_ADMIN_PASSWORD=dummy-integration-admin-not-for-use",
 		"-v", realmFile+":/opt/keycloak/data/import/realm.json:ro",
@@ -87,6 +92,19 @@ func startKeycloak(t *testing.T) {
 	}
 	// Remove only the container created above, by its unique name.
 	t.Cleanup(func() { _ = exec.Command("docker", "rm", "-f", name).Run() })
+
+	// Read back the ephemeral host port instead of binding a fixed one, so
+	// parallel test runs cannot collide. Dev mode derives the issuer from the
+	// request Host, so issuer matches whatever port was assigned.
+	portOut, err := exec.Command("docker", "port", name, "8080/tcp").CombinedOutput()
+	if err != nil {
+		t.Fatalf("docker port failed: %v\n%s", err, portOut)
+	}
+	hostPort := strings.TrimSpace(string(portOut))
+	if i := strings.LastIndex(hostPort, ":"); i > 0 {
+		hostPort = hostPort[i+1:]
+	}
+	issuer = "http://127.0.0.1:" + hostPort + "/realms/" + realm
 
 	deadline := time.Now().Add(4 * time.Minute)
 	for {

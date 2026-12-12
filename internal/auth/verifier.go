@@ -125,7 +125,10 @@ func (v *Verifier) Verify(ctx context.Context, token string, _ *http.Request) (*
 	if err != nil || len(aud) == 0 {
 		return nil, reject("audience")
 	}
-	// azp is never a substitute for aud.
+	// azp is never a substitute for aud. No `typ: at+jwt` header check is
+	// needed: the audience binding below already restricts the token to this
+	// resource server, so any other token type carrying the right iss/aud/scope
+	// is still a valid access token for exactly this API.
 	if !oauthex.MatchesResource(aud, v.resource) {
 		return nil, reject("audience")
 	}

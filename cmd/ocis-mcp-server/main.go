@@ -48,7 +48,7 @@ func main() {
 		"version", version,
 		"transport", cfg.Transport,
 		"ocis_url", cfg.OcisBaseURL(),
-		"auth_mode", cfg.AuthMode,
+		"ocis_auth_mode", cfg.AuthMode,
 	)
 
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -87,7 +87,7 @@ func runHTTP(ctx context.Context, server *mcp.Server, cfg *config.Config) {
 	}
 
 	authenticated := cfg.HTTPAuth == mcpserver.AuthModeOIDC || cfg.HTTPAuth == mcpserver.AuthModeSecret
-	slog.Info("HTTP transport listening", "addr", addr, "auth_mode", cfg.HTTPAuth, "authenticated", authenticated)
+	slog.Info("HTTP transport listening", "addr", addr, "http_auth_mode", cfg.HTTPAuth, "authenticated", authenticated)
 	switch cfg.HTTPAuth {
 	case mcpserver.AuthModeOIDC:
 		slog.Info("OIDC inbound authentication enabled",

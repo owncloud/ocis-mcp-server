@@ -123,6 +123,10 @@ The HTTP transport implements the MCP 2026-07-28 stateless transport. In `oidc` 
 OAuth 2.1 resource server: it validates access tokens from your IdP locally and publishes
 protected resource metadata (RFC 9728) at `/.well-known/oauth-protected-resource/mcp`.
 
+> **Warning:** every token that carries the `ocis:mcp` scope acts as the single configured
+> outbound oCIS account. Inbound auth does not map callers to individual oCIS users; do not
+> expose the endpoint to tokens you do not fully trust.
+
 Minimal setup:
 
 ```bash
@@ -137,19 +141,27 @@ Requirements for the IdP and tokens:
 
 - The issuer must match the IdP's advertised `issuer` exactly, and the IdP must be reachable at startup.
   The issuer and its `jwks_uri` must use https. Plain http is accepted for loopback only. Use
-  `OCIS_MCP_HTTP_OIDC_CA_FILE` for a private CA.
+  `OCIS_MCP_HTTP_OIDC_CA_FILE` for a private CA. Note that `jwks_uri` may point at any host, not
+  just the issuer's: the server fetches keys from wherever the discovery document says, so only
+  point it at an IdP you trust.
 - The access token `aud` must contain `<public-url>/mcp` (RFC 8707). In Keycloak add an audience
-  mapper with that custom audience. The `azp` claim is not accepted instead of `aud`.
+  mapper with that custom audience. The `azp` claim is not accepted instead of `aud`. Use an IdP
+  that can mint a custom audience (Keycloak can; the built-in oCIS IdP cannot register a resource).
+  Also note the oCIS proxy ignores `aud` by default; set `PROXY_OIDC_ACCESS_TOKEN_VERIFY_AUD` there
+  if the MCP server's own tokens are checked by oCIS.
+- When the IdP runs in the same docker compose setup, this server crash-loops until the IdP is up.
+  Add `depends_on: {idp: {condition: service_healthy}}` so it starts only once the IdP answers.
 - The token needs the scope `ocis:mcp` (or your `OCIS_MCP_HTTP_OIDC_SCOPES`). Both the `scope`
   string and the `scp` array are read.
 - Tokens must be signed with RS256, PS256 or ES256, carry a `kid`, `sub` and `exp`, and be at most
   8 KiB. Large group claims in Keycloak or Azure can exceed that, so trim them.
-- Signing keys are cached for up to an hour. An unknown `kid` triggers one refetch, at most once per
-  60 seconds, so a rotated key can take up to a minute to be accepted. Revocation takes effect when
-  the token expires, so keep access token lifetimes short.
-- A missing or wrong token gets `401` with a `WWW-Authenticate` challenge that carries the metadata
-  URL and scope. A token without the required scope gets `403`. The SDK does not add an `error=`
-  parameter to these challenges.
+- Signing keys are cached for up to an hour. A refresh happens in the background while cached keys
+  keep being served, so a slow IdP never blocks a request. An unknown `kid` triggers one refetch,
+  at most once per 60 seconds, so a rotated key can take up to a minute to be accepted. Revocation
+  takes effect when the token expires, so keep access token lifetimes short.
+- A missing or wrong token gets `401` with a `WWW-Authenticate` challenge that carries
+  `error="invalid_token"`, the metadata URL and the scope. A token without the required scope gets
+  `403` with `error="insufficient_scope"` (go-sdk v1.9.0).
 
 Behind a reverse proxy:
 

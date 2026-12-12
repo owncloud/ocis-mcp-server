@@ -114,7 +114,10 @@ func NewHTTPHandler(server *mcp.Server, a HTTPAuth) (http.Handler, error) {
 			Scopes:              a.Scopes,
 			ClockSkew:           auth.ClockSkew,
 		})
-		mux.Handle("GET "+metadataPath, sdkauth.ProtectedResourceMetadataHandler(&oauthex.ProtectedResourceMetadata{
+		// No "GET " prefix: a method-prefixed pattern would answer a CORS
+		// preflight OPTIONS with 405 before the SDK handler can. The handler
+		// itself answers OPTIONS with 204 and restricts metadata reads to GET.
+		mux.Handle(metadataPath, sdkauth.ProtectedResourceMetadataHandler(&oauthex.ProtectedResourceMetadata{
 			Resource:               a.Resource,
 			AuthorizationServers:   []string{a.Issuer},
 			ScopesSupported:        a.Scopes,

@@ -65,7 +65,11 @@ func NewKeySet(c *http.Client, jwksURI string, now func() time.Time) *KeySet {
 }
 
 // Key returns the public key for kid. The key set is refetched when older than
-// an hour and, at most once per 60 s, when kid is unknown. When a fetch fails
+// an hour and, at most once per 60 s, when kid is unknown. A request that a
+// cached key can answer never waits for a refetch: a stale-but-usable key is
+// served immediately and the refresh happens in the background, so a slow or
+// hung JWKS endpoint cannot block it. A request without a usable cached key
+// waits for one fetch (bounded by the caller's context). When a fetch fails
 // the last good set keeps serving known key IDs for up to 24 hours after its
 // last success; an unknown kid then fails closed with ErrKeyNotFound, and any
 // kid fails with ErrKeysUnavailable once the 24 hours are over.
@@ -75,25 +79,47 @@ func (k *KeySet) Key(ctx context.Context, kid string) (crypto.PublicKey, error) 
 	}
 	k.mu.Lock()
 	now := k.now()
-	if key, ok := k.keys[kid]; ok && k.freshLocked(now) {
+	key, have := k.keys[kid]
+	switch {
+	case have && k.freshLocked(now):
 		k.mu.Unlock()
 		return key, nil
+	case have && now.Sub(k.lastSuccess) <= jwksStaleLimit:
+		// Serve the cached key now, refresh in the background.
+		fetch := k.shouldFetchLocked(kid, now)
+		k.mu.Unlock()
+		if fetch {
+			k.refreshAsync(kid)
+		}
+		return key, nil
+	default:
+		fetch := k.shouldFetchLocked(kid, now)
+		k.mu.Unlock()
+		if fetch {
+			done := k.sf.DoChan("jwks", func() (any, error) {
+				k.refresh(kid)
+				return nil, nil
+			})
+			select {
+			case <-done:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+		return k.lookup(kid)
 	}
-	fetch := k.shouldFetchLocked(kid, now)
-	k.mu.Unlock()
+}
 
-	if fetch {
+// refreshAsync runs one refresh in the background, joining an in-flight
+// singleflight call when there is one.
+func (k *KeySet) refreshAsync(kid string) {
+	go func() {
 		done := k.sf.DoChan("jwks", func() (any, error) {
 			k.refresh(kid)
 			return nil, nil
 		})
-		select {
-		case <-done:
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		}
-	}
-	return k.lookup(kid)
+		<-done
+	}()
 }
 
 func (k *KeySet) freshLocked(now time.Time) bool {

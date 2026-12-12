@@ -18,6 +18,20 @@ import (
 	"time"
 )
 
+// waitForHits waits until the IdP saw n JWKS fetches. Refreshes for cached keys
+// run in the background now, so tests cannot assume the fetch finished when
+// Key returns.
+func waitForHits(t *testing.T, idp *testIdP, n int64) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for idp.jwksHits.Load() != n {
+		if time.Now().After(deadline) {
+			t.Fatalf("jwksHits = %d, want %d", idp.jwksHits.Load(), n)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
 // newWarmKeySet builds an IdP with one RSA key "a", a key set on a fake clock,
 // and performs the first fetch.
 func newWarmKeySet(t *testing.T) (*testIdP, *KeySet, *fakeClock) {
@@ -192,9 +206,9 @@ func TestKeySetServesStaleThenFails(t *testing.T) {
 			if _, err := ks.Key(ctx, "a"); err != nil {
 				t.Fatalf("known kid with stale keys after a failed refresh: %v", err)
 			}
-			if got := idp.jwksHits.Load(); got != 2 {
-				t.Fatalf("fetched %d times, want 2 (warm up plus the failed refresh)", got)
-			}
+			// The stale key is served right away; the failed refresh runs in the
+			// background, so wait for it to land before counting hits.
+			waitForHits(t, idp, 2)
 			// No hammering of a failing endpoint inside 60 s.
 			if _, err := ks.Key(ctx, "a"); err != nil {
 				t.Fatal(err)

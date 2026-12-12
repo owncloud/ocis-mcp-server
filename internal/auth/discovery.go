@@ -222,7 +222,7 @@ func Discover(ctx context.Context, c *http.Client, issuer string) (jwksURI strin
 			return "", fmt.Errorf("discovery (oauth-authorization-server): %w", err)
 		}
 		if doc.Issuer != issuer {
-			return "", errors.New("discovered issuer does not match the configured issuer")
+			return "", fmt.Errorf("discovered issuer %q does not match the configured issuer %q", doc.Issuer, issuer)
 		}
 		if strings.TrimSpace(doc.JWKSURI) == "" {
 			return "", errors.New("discovery document has no jwks_uri")
