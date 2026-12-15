@@ -2,7 +2,7 @@
 
 ## Repository Overview
 
-Standalone MCP (Model Context Protocol) server for oCIS, written in Go. Exposes 80+ AI tools via LibreGraph, WebDAV, and OCS APIs. Licensed under Apache-2.0.
+Standalone MCP (Model Context Protocol) server for oCIS, written in Go. Exposes 80+ AI tools via the LibreGraph API and WebDAV. Licensed under Apache-2.0.
 
 ## Architecture & Key Paths
 
@@ -58,4 +58,4 @@ make clean                    # Clean build artifacts
 
 ## Context for AI Agents
 
-This server implements the MCP protocol to expose oCIS operations as AI-accessible tools. It uses LibreGraph API for user/group/drive management, WebDAV for file operations, and OCS for sharing. The `internal/` directory contains all tool implementations.
+This server implements the MCP protocol to expose oCIS operations as AI-accessible tools. It uses the LibreGraph API for user/group/drive management and sharing, and WebDAV for file operations. The `internal/` directory contains all tool implementations, including `internal/auth` (inbound OIDC: issuer discovery, JWKS cache, local JWT verification).
